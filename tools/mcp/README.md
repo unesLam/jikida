@@ -16,7 +16,7 @@
 npx -y @jikida/mcp
 ```
 
-Free to start — get a token at [app.jikida.io](https://app.jikida.io/developer).
+Free to start — **no token to copy.** The first tool that needs an account opens the Jikida sign-in page in your browser; approve once and you're connected.
 
 Scans run through this server surface not just header/TLS grade but **email-security (SPF / DKIM / DMARC)** and compliance-style findings too.
 
@@ -74,7 +74,7 @@ npx -y @jikida/mcp
 jikida link
 ```
 
-Or set `JIKIDA_TOKEN=jk_live_...` in your environment. Either works. Get a token at [app.jikida.io/developer](https://app.jikida.io/developer).
+You don't need to set anything. The first time a tool needs an account (or a token expires), the server opens the Jikida sign-in page in your browser — log in (or create an account + add a site), click **Authorize**, then re-run the tool. The token is saved to `~/.jikida/config.json` automatically. Prefer to wire it manually? Set `JIKIDA_TOKEN=df_live_...` in your MCP env, or run `npx -y @jikida/mcp link`. On headless/remote editors set `JIKIDA_NO_BROWSER=1` and the server just prints the URL to open.
 
 ## Wire it into your assistant
 
@@ -88,7 +88,7 @@ Add to `~/.claude/mcp.json`:
     "jikida": {
       "command": "npx",
       "args": ["-y", "@jikida/mcp"],
-      "env": { "JIKIDA_TOKEN": "jk_live_..." }
+      "env": { "JIKIDA_TOKEN": "df_live_..." }
     }
   }
 }
@@ -129,6 +129,7 @@ Command palette → *MCP: Add Server* → paste the block. Or edit `~/.vscode/mc
 | `scan_repo` | ✅ | ✅ | ✅ | Bring-your-own-repo SAST + secrets scan of a public `github.com/{org}/{repo}`. Probes the default branch for `.env`, `firebase-adminsdk*.json`, `serviceAccountKey.json` and 13 secret-family patterns; cross-references pinned deps against OSV (known CVEs); flags **dead/unused dependencies** and **inert MCP config**, typosquatted/hallucinated packages, insecure Dockerfiles, and CI-workflow secret leaks. High-signal **dangerous-sink** detection catches the AI-slop patterns a linter waves through: `eval()`/shell-exec on request data, disabled TLS verification, wide-open CORS, debug mode left on, unsafe deserialization (`pickle.loads`/`unserialize`/`yaml.load`), and raw-HTML XSS sinks. Static only — never runs the repo. |
 | `guard_code` | ✅ | ✅ | ✅ | Reactive SAST on a code snippet. Catches hardcoded secrets (Stripe/GitHub/GitLab/Slack tokens, AWS `AKIA` keys, Google `AIza` keys, PEM private keys), SQL string concat, missing input validation, missing rate limits on auth, client-side authorization, prompt injection, wildcard permissions, open CORS, **disabled TLS verification**, **unsafe deserialization**, dynamic eval, and XSS sinks. Run after every security-sensitive edit. |
 | `check_s3_bucket` | ✅ | ✅ | ✅ | Probe a public S3 bucket for world-readable / world-listable access. Returns a grade + the HEAD/LIST status. |
+| `scan_aws` | ❌ | ❌ | ✅ | Read-only AWS cloud-security review of a **connected** account against the Well-Architected best practices: public S3 buckets, root account MFA, over-permissioned IAM and stale keys, security groups open to the internet, EBS/RDS encryption, CloudTrail/VPC-flow-logs/Config, plus cost-waste checks (idle Elastic IPs, stopped instances still billing for storage). Needs an AWS account connected at app.jikida.io/aws (CloudFormation read-only role — no keys to paste). Free runs one lifetime review with critical fixes locked; Max unlocks the deep governance + cost checks and monthly re-scans. |
 | `get_security_preferences` | ✅ | ✅ | ✅ | Read the user's saved cross-session preferences (e.g. `never_scan_production_without_ask`, `always_block_env_probes`). |
 | `set_security_preference` | ✅ | ✅ | ✅ | Save a preference the user asked the AI to remember across sessions. |
 | `list_cves` | ✅ 100/day | ✅ 100/day | ✅ 100/day | Look up known CVEs affecting a package via osv.dev. Supports npm, PyPI, Packagist, Go, RubyGems, crates.io, Maven, NuGet. |
@@ -221,6 +222,33 @@ instead, which is designed for this.
 
 </details>
 
+<details>
+<summary><strong>4. Reviewing your AWS account from the editor</strong></summary>
+
+```
+You: Can you check my AWS account for anything exposed?
+
+Claude Code:
+  → Called scan_aws({})
+  ← Grade D. Well-Architected review of account 1234…9012 (us-east-1):
+     • CRITICAL — s3://app-prod-uploads is readable by anyone (public ACL)
+     • CRITICAL — root account has no MFA
+     • HIGH — security group sg-0a1b opens SSH (22) to 0.0.0.0/0
+     • MED — EBS default encryption is off (3 volumes)
+     • COST — 1 idle Elastic IP billing ~$3.60/mo, 1 stopped instance
+       still paying for its EBS volume
+
+Fix the two criticals first: make the bucket private
+(`aws s3api put-public-access-block …`) and turn on root MFA in the
+console. Want me to walk through each?
+```
+
+First connect a read-only AWS role at **app.jikida.io/aws** (one-click
+CloudFormation, no keys to paste). `scan_aws` is a Max-tier tool; the free
+tier runs one review with critical fixes locked until you upgrade.
+
+</details>
+
 ## CLI
 
 ```bash
@@ -258,7 +286,7 @@ Jikida is the only MCP-integrated tool that combines *runtime* protection with t
 
 Python, Go, Ruby, Rust, Java, and .NET SDKs are in development — scaffolds live in the [public repo](https://github.com/unesLam/jikida), not yet published to their registries.
 
-Beyond the registries: the [**Jikida.io Connector**](https://wordpress.org/plugins/jikida-connector/) WordPress plugin (local hardening + one-click managed WAF, live on WordPress.org) and the [**Jikida Alerts**](https://play.google.com/store/apps/details?id=io.jikida.alerts) mobile app ([jikida.io/website-monitor-app](https://jikida.io/website-monitor-app) — call-style **Alarm** notifications that ring through silent mode / DND until acknowledged, per-site per-event Off/Notification/Alarm) round out the ecosystem.
+Beyond the registries: the [**Jikida.io Connector**](https://wordpress.org/plugins/jikida-security/) WordPress plugin (local hardening + one-click managed WAF, live on WordPress.org) and the [**Jikida Alerts**](https://play.google.com/store/apps/details?id=app.jikida.io) mobile app ([jikida.io/website-monitor-app](https://jikida.io/website-monitor-app) — call-style **Alarm** notifications that ring through silent mode / DND until acknowledged, per-site per-event Off/Notification/Alarm) round out the ecosystem.
 
 ## Environment
 
@@ -306,8 +334,8 @@ Four tools work with no token at all: `scan_domain` (1 quick scan/day per IP, to
 - App: [app.jikida.io](https://app.jikida.io)
 - MCP endpoint: [mcp.jikida.io](https://mcp.jikida.io)
 - Playground: [playground.jikida.io](https://playground.jikida.io)
-- WordPress plugin: [Jikida.io Connector](https://wordpress.org/plugins/jikida-connector/)
-- Mobile app: [Jikida Alerts on Google Play](https://play.google.com/store/apps/details?id=io.jikida.alerts)
+- WordPress plugin: [Jikida.io Connector](https://wordpress.org/plugins/jikida-security/)
+- Mobile app: [Jikida Alerts on Google Play](https://play.google.com/store/apps/details?id=app.jikida.io)
 - Docs: [jikida.io/docs](https://jikida.io/docs)
 - Threat map: [jikida.io/threats](https://jikida.io/threats)
 - Source: [github.com/unesLam/jikida](https://github.com/unesLam/jikida)

@@ -319,7 +319,7 @@ Live at [mcp.jikida.io](https://mcp.jikida.io). Install via `~/.claude/mcp.json`
 }
 ```
 
-Tools: `run_pentest`, `run_deep_pentest`, `scan_domain`, `check_headers`, `check_s3_bucket`, `guard_code`, `scan_repo`, `run_vibe_scan`, `verify_finding`, `pentest_status`, `list_sites`, `list_monitors`, `list_recent_attacks`, `list_recent_scans`, `list_cves`, `explain_verdict`, `add_waf_rule`, `block_ip`, `get_security_preferences`, `set_security_preference`. Four run **keyless** (`scan_domain`, `check_headers`, `guard_code`, `check_s3_bucket`) — no token, IP-rate-limited. The MCP calls **no LLM of its own**: it runs inside your AI editor and uses *its* credits, enforcing your per-site plan quotas. See [`tools/mcp`](./tools/mcp) for the full tool reference.
+Tools: `run_pentest`, `run_deep_pentest`, `scan_domain`, `check_headers`, `check_s3_bucket`, `scan_aws`, `guard_code`, `scan_repo`, `run_vibe_scan`, `verify_finding`, `pentest_status`, `list_sites`, `list_monitors`, `list_recent_attacks`, `list_recent_scans`, `list_cves`, `explain_verdict`, `add_waf_rule`, `block_ip`, `get_security_preferences`, `set_security_preference`. Four run **keyless** (`scan_domain`, `check_headers`, `guard_code`, `check_s3_bucket`) — no token, IP-rate-limited. The MCP calls **no LLM of its own**: it runs inside your AI editor and uses *its* credits, enforcing your per-site plan quotas. See [`tools/mcp`](./tools/mcp) for the full tool reference.
 
 ## Free tools
 

@@ -116,13 +116,8 @@ function printReport(report, o) {
 
   for (const f of report.findings) {
     const col = SEV_COLOR[f.severity] || '';
-    const proven = f.proven ? ` ${C.red}${C.bold}PROVEN${C.x}` : '';
-    console.log(`${col} ${SEV_LABEL[f.severity]} ${C.x} ${C.bold}${f.name}${C.x}` + (f.cwe ? ` ${C.dim}${f.cwe}${C.x}` : '') + proven);
+    console.log(`${col} ${SEV_LABEL[f.severity]} ${C.x} ${C.bold}${f.name}${C.x}` + (f.cwe ? ` ${C.dim}${f.cwe}${C.x}` : ''));
     console.log(`      ${f.evidence}`);
-    if (f.poc && f.poc.request) {
-      console.log(`      ${C.dim}poc${C.x} ${f.poc.request}`);
-      if (f.poc.evidence) console.log(`          ${C.dim}${f.poc.evidence}${C.x}`);
-    }
     if (f.remediation) console.log(`      ${C.g}fix${C.x} ${f.remediation}`);
     console.log('');
   }
@@ -153,20 +148,47 @@ function printRepoReport(report, o) {
   }
   for (const f of report.findings) {
     const col = SEV_COLOR[f.severity] || '';
-    const proven = f.proven ? ` ${C.red}${C.bold}PROVEN${C.x}` : '';
-    console.log(`${col} ${SEV_LABEL[f.severity]} ${C.x} ${C.bold}${f.name}${C.x}` + (f.cwe ? ` ${C.dim}${f.cwe}${C.x}` : '') + proven);
+    console.log(`${col} ${SEV_LABEL[f.severity]} ${C.x} ${C.bold}${f.name}${C.x}` + (f.cwe ? ` ${C.dim}${f.cwe}${C.x}` : ''));
     console.log(`      ${f.evidence}`);
-    if (f.poc && f.poc.request) {
-      console.log(`      ${C.dim}poc${C.x} ${f.poc.request}`);
-      if (f.poc.evidence) console.log(`          ${C.dim}${f.poc.evidence}${C.x}`);
-    }
     if (f.remediation) console.log(`      ${C.g}fix${C.x} ${f.remediation}`);
     console.log('');
   }
 }
 
+/**
+ * POST a finished repo/local scan's findings to the Jikida webapp so the user
+ * gets a persisted, graded report at app.jikida.io/local. The repo scan runs
+ * fully locally; only the findings (not source) are sent, and only when the
+ * user has set JIKIDA_TOKEN. Best-effort: never fails the scan.
+ */
+async function postLocalScan(report, { apiBase, token }) {
+  if (!token) return null;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(`${apiBase}/api/mcp/local_scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        target: report.url || report.host || 'Local project',
+        source: 'cli',
+        findings: report.findings || [],
+      }),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function runRepo(o) {
   const path = o.targets[1] || '.';
+  const apiBase = process.env.JIKIDA_API || 'https://app.jikida.io';
+  const token = process.env.JIKIDA_TOKEN || null;
   let report;
   try {
     report = scanRepo(path, {});
@@ -178,6 +200,15 @@ async function runRepo(o) {
   if (o.sarif) process.stdout.write(JSON.stringify(toSarif(report), null, 2) + '\n');
   else if (o.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   else printRepoReport(report, o);
+
+  // Persist the result to the Jikida webapp when a token is set — nothing but
+  // the findings leaves the machine, and it is opt-in via JIKIDA_TOKEN.
+  if (o.hosted !== false && token) {
+    const hosted = await postLocalScan(report, { apiBase, token });
+    if (hosted && hosted.report_url && !o.quiet && !o.json && !o.sarif) {
+      console.log(`${C.mag}Saved to Jikida:${C.x} ${C.dim}${hosted.report_url}${C.x}`);
+    }
+  }
 
   if (o.failOn) {
     const threshold = SEV_ORDER[o.failOn];

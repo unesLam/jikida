@@ -12,23 +12,31 @@
  *
  * Wire into ~/.claude/mcp.json:
  *   { "mcpServers": { "jikida": { "command": "npx", "args": ["-y", "@jikida/mcp"],
- *     "env": { "JIKIDA_TOKEN": "jk_live_..." } } } }
+ *     "env": { "JIKIDA_TOKEN": "df_live_..." } } } }
  *
- * Don't have a token yet? Run `npx -y @jikida/mcp link` — opens a browser,
- * approve once, and the token is stored in ~/.jikida/config.json.
+ * Don't have a token yet? You don't need to fetch one manually. The FIRST time
+ * you call a tool that needs an account (or when a token expires → 401), the
+ * server opens the Jikida sign-in page in your browser: log in (or create an
+ * account + add a site), click Authorize, then re-run the tool — the token is
+ * saved automatically. No API key to copy-paste. Set JIKIDA_NO_BROWSER=1 for
+ * headless/remote editors (it then just prints the URL to open by hand).
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { homedir, platform } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 
 const API_BASE = process.env.JIKIDA_API || 'https://mcp.jikida.io';
 const API_PATH = process.env.JIKIDA_API_PATH || '/api/mcp';
+// The device-link (browser sign-in) flow lives on the web app, not the MCP API
+// host. Overridable for self-host/testing.
+const LINK_BASE = process.env.JIKIDA_LINK_BASE || 'https://app.jikida.io';
 
 /** Single source of truth for the version — read from package.json so the
  * server metadata and User-Agent never drift from the published package. */
@@ -41,19 +49,159 @@ function pkgVersion() {
 }
 const VERSION = pkgVersion();
 
+const CONFIG_PATH = join(homedir(), '.jikida', 'config.json');
+
 /** Load token from env, then ~/.jikida/config.json fallback. */
 function loadToken() {
   if (process.env.JIKIDA_TOKEN) return process.env.JIKIDA_TOKEN;
   try {
-    const cfg = JSON.parse(readFileSync(join(homedir(), '.jikida', 'config.json'), 'utf8'));
+    const cfg = JSON.parse(readFileSync(CONFIG_PATH, 'utf8'));
     return cfg?.token || '';
   } catch { return ''; }
 }
-const TOKEN = loadToken();
+// Mutable: the auto device-link flow re-reads/updates it after the user approves
+// in the browser, so a call made right after linking picks up the fresh token.
+let TOKEN = loadToken();
+
+function saveToken(token) {
+  try {
+    mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+    writeFileSync(CONFIG_PATH, JSON.stringify({ token }, null, 2));
+    TOKEN = token;
+    return true;
+  } catch { return false; }
+}
+
+/** Best-effort open the URL in the user's default browser (no-op if headless). */
+function openBrowser(url) {
+  try {
+    const cmd = platform() === 'darwin' ? 'open' : platform() === 'win32' ? 'cmd' : 'xdg-open';
+    const args = platform() === 'win32' ? ['/c', 'start', '', url] : [url];
+    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * Device-code sign-in without a paste: ask the API for a code + verification URL,
+ * open the browser to it, and poll in the BACKGROUND until the user approves (or
+ * it expires). On approval the token is saved so the NEXT tool call just works.
+ * MCP tool calls return once and can't block, so we can't "resume" the same call
+ * — we open the browser + tell the assistant to re-run once approved.
+ * Returns { verification_uri, user_code } or null on failure.
+ */
+async function startDeviceLink() {
+  try {
+    const res = await fetch(`${LINK_BASE}/link/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ client: `${platform()}-mcp` }),
+    });
+    if (!res.ok) return null;
+    const { device_code, user_code, verification_uri, interval, expires_in } = await res.json();
+
+    openBrowser(verification_uri);
+
+    // Poll in the background; save the token the moment it's approved. Detached
+    // from the tool call so it keeps running after we return the message.
+    (async () => {
+      const deadline = Date.now() + (expires_in || 900) * 1000;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      while (Date.now() < deadline) {
+        await wait((interval || 5) * 1000);
+        try {
+          const poll = await fetch(`${LINK_BASE}/link/poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ device_code }),
+          });
+          if (!poll.ok) continue;
+          const data = await poll.json();
+          if (data.status === 'approved' && data.api_key) { saveToken(data.api_key); return; }
+          if (data.status === 'denied' || data.status === 'expired') return;
+        } catch { /* keep polling */ }
+      }
+    })();
+
+    return { verification_uri, user_code };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The message returned when a tool needs auth (no token, or a 401). Offers all
+ * three paths: (1) AUTO — we already opened the browser sign-in; (2) CLICKABLE —
+ * the exact URL + code to open by hand; (3) MANUAL — the `link` command or an
+ * env token. If the sign-in page opened, once the user approves (log in / sign
+ * up + add a site if needed, then Authorize) they simply RE-RUN the tool and it
+ * works — no API-key copy-paste. Disable the auto-open with JIKIDA_NO_BROWSER=1
+ * (headless/remote editors).
+ */
+async function authPrompt(name) {
+  const autoOpen = process.env.JIKIDA_NO_BROWSER !== '1';
+  const link = autoOpen ? await startDeviceLink() : null;
+
+  const lines = [`"${name}" needs a Jikida account — no API key to copy, just approve in the browser.`, ''];
+  if (link) {
+    lines.push(
+      `✓ Opened the sign-in page in your browser${link.user_code ? ` (code ${link.user_code})` : ''}.`,
+      `  If it didn't open: ${link.verification_uri}`,
+      `  Sign in (or create an account + add a site), click Authorize — then re-run "${name}". The token is saved automatically.`,
+    );
+  } else {
+    lines.push(
+      'To connect this device via the browser (no paste):',
+      `  1. Open ${LINK_BASE}/link and follow the prompt, then run \`npx -y @jikida/mcp link\`, or`,
+      '  2. Set JIKIDA_TOKEN in your MCP client config (get one at ' + `${LINK_BASE}/developer).`,
+    );
+  }
+  lines.push('', 'Tip: `scan_domain` works right now with no account — a free daily security preview of any public URL.');
+  return lines.join('\n');
+}
+
+// Server-level instructions: surfaced to the assistant so it uses Jikida
+// PROACTIVELY, not only when the user explicitly asks. This is what turns the
+// tools from "on demand" into "a security engineer looking over your shoulder".
+const SERVER_INSTRUCTIONS = [
+  'Jikida is a security layer for the app the user is building. Use it proactively:',
+  '',
+  '• AFTER you write or edit code touching auth, DB queries, env vars, request bodies,',
+  '  file paths, uploads, or anything client-side: immediately run `guard_code` on it,',
+  '  fix the highest-severity finding inline, re-run, and tell the user "guard: clean".',
+  '  Most vibe-coded security bugs are catchable in the same turn they are written.',
+  '• BEFORE the user deploys, ships, merges, or makes a repo public: run `run_vibe_scan`',
+  '  (or `scan_repo` for a repo, `scan_domain` for a running URL) as a pre-flight and',
+  '  surface anything critical FIRST — a leaked .env or exposed key is far cheaper to',
+  '  catch before it goes live than after.',
+  '• When you SEE a security smell, flag it unprompted and offer to run the relevant',
+  '  check. Watch especially for the mistakes AI-written apps ship: Supabase RLS left',
+  '  OFF on a user-data table, Firebase rules in test mode (allow if true), a committed',
+  '  .env / serviceAccountKey.json / .db file, a service_role or admin key used in',
+  '  client code, secrets in the client bundle, and mutation endpoints that trust a',
+  '  client-supplied userId (IDOR).',
+  '• The user is always free to SKIP a check or fix — respect that. But surface a',
+  '  critical (leaked secret, world-writable DB, exposed admin key) plainly FIRST so',
+  '  the choice is informed; never let one go out silently.',
+  '• Fix at the LOWEST safe level, never break working code: prefer adding a new file',
+  '  or a missing rule (a .gitignore entry, a headers config) over editing logic; for',
+  '  anything that changes behaviour or is hard to reverse, show the diff and ask first.',
+  '• Engineering discipline while you write: do NOT over-engineer (minimum that works,',
+  '  no speculative abstractions). Do NOT reinvent the wheel at TWO levels: use framework',
+  '  built-ins + vetted libs for auth/crypto/SQL (not hand-rolled), AND search THIS',
+  '  codebase before adding a helper/component/util — reuse or extend what exists instead',
+  '  of creating the same thing under a new name or leaving duplicate/unlinked components.',
+  '  Follow the project\'s existing patterns. Least privilege by default; validate at the edge.',
+  '• Only skip these for trivial UI-only edits. Never fabricate findings — the tools',
+  '  report what IS wrong; if a tool needs an account it guides the user to sign in in',
+  '  the browser (no API key to paste).',
+].join('\n');
 
 const server = new Server(
   { name: 'jikida.io-mcp', version: VERSION },
-  { capabilities: { tools: {} } }
+  { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS }
 );
 
 /**
@@ -326,6 +474,24 @@ const TOOLS = [
     },
   },
   {
+    name: 'scan_aws',
+    annotations: { title: 'Scan a connected AWS account', readOnlyHint: true },
+    description: [
+      'Run a READ-ONLY cloud-security review of a connected AWS account against the AWS Well-Architected best practices, and return the graded findings. Checks public S3 buckets, over-permissioned IAM, a root account without MFA, open security groups, unencrypted EBS/RDS, CloudTrail/Config/VPC-flow-logs, plus cost-waste checks (idle Elastic IPs, stopped instances still billing for storage). Each finding names the exact resource and the fix.',
+      '',
+      'REQUIRES A TOKEN and an AWS account already connected in the dashboard (read-only CloudFormation role — no keys to paste). Connect one at app.jikida.io/aws. Metered against the plan\'s monthly AWS-scan cap; Free gets one lifetime scan with critical fixes locked until upgrade.',
+      '',
+      'WHEN TO USE: user asks "review my AWS account", "is my cloud secure", "check my AWS for public buckets / root MFA / open ports / idle cost". Pass the account id only when the user has several connected; omit to scan the most recent.',
+      'WHEN NOT TO USE: for a single public S3 bucket with no account connected — use check_s3_bucket (keyless). For a website or repo — use scan_domain or scan_repo.',
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        account: { type: 'string', description: 'Optional connected-account id (nano id). Omit to scan the most recently connected account.' },
+      },
+    },
+  },
+  {
     name: 'list_cves',
     annotations: { title: 'List CVEs', readOnlyHint: true },
     description: [
@@ -443,19 +609,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   // with no token, and surface that value instead of a hard refusal.
   const KEYLESS_OK = new Set(['scan_domain', 'run_pentest', 'guard_code', 'check_headers', 'check_s3_bucket']);
   if (!TOKEN && !KEYLESS_OK.has(name)) {
-    return {
-      content: [{
-        type: 'text',
-        text: [
-          `"${name}" needs a Jikida account. To connect:`,
-          '  1. Run `npx -y @jikida/mcp link` to connect this device via the browser (no paste).',
-          '  2. Or set JIKIDA_TOKEN in your MCP client config (get one at https://app.jikida.io/developer).',
-          '',
-          'Tip: `scan_domain` works right now with no token — it gives a free daily security preview of any public URL.',
-        ].join('\n'),
-      }],
-      isError: true,
-    };
+    return { content: [{ type: 'text', text: await authPrompt(name) }], isError: true };
   }
 
   try {
@@ -472,6 +626,13 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const body = await response.text();
 
     if (!response.ok) {
+      // 401 = missing/expired/invalid token → kick off browser sign-in (no paste)
+      // so the user authorizes and just re-runs the tool. 429 quota etc. keep the
+      // structured friendlyError (it already surfaces the upgrade_url).
+      if (response.status === 401) {
+        return { content: [{ type: 'text', text: await authPrompt(name) }], isError: true };
+      }
+
       return {
         content: [{ type: 'text', text: friendlyError(response.status, body) }],
         isError: true,

@@ -31,6 +31,76 @@
       "sev": "low",
       "cwe": "CWE-200",
       "note": "Server reports nginx {v}; versions below 1.20 have multiple disclosed CVEs. Hide the banner and update."
+    },
+    {
+      "id": "jquery-pre3",
+      "name": "jQuery below 3.0 (multiple disclosed CVEs)",
+      "part": "body",
+      "re": "jquery[/-]([12]\\.[0-9]+\\.[0-9]+)(?:\\.min)?\\.js",
+      "lt": "3.0.0",
+      "sev": "medium",
+      "cwe": "CWE-1104",
+      "note": "jQuery {v} is a 1.x/2.x line that reached end of life and carries disclosed XSS and prototype issues (incl. CVE-2015-9251, CVE-2019-11358). Upgrade to the latest 3.x."
+    },
+    {
+      "id": "lodash-outdated",
+      "name": "Outdated Lodash with prototype pollution",
+      "part": "body",
+      "re": "lodash[/.-]([0-9]+\\.[0-9]+\\.[0-9]+)(?:\\.min)?\\.js",
+      "lt": "4.17.21",
+      "sev": "high",
+      "cwe": "CWE-1321",
+      "note": "Lodash {v} is below 4.17.21 and is affected by prototype-pollution and command-injection advisories (CVE-2020-8203, CVE-2021-23337). Upgrade to 4.17.21+."
+    },
+    {
+      "id": "angularjs-eol",
+      "name": "AngularJS 1.x (end of life, known XSS)",
+      "part": "body",
+      "re": "angular[/.-]([1]\\.[0-9]+\\.[0-9]+)(?:\\.min)?\\.js",
+      "lt": "1.8.3",
+      "sev": "medium",
+      "cwe": "CWE-79",
+      "note": "AngularJS {v} is on the end-of-life 1.x line with disclosed XSS/sandbox-bypass issues (incl. CVE-2022-25869, CVE-2024-8373) and no further security patches. Migrate off AngularJS 1.x."
+    },
+    {
+      "id": "momentjs-outdated",
+      "name": "Outdated Moment.js (ReDoS / path traversal)",
+      "part": "body",
+      "re": "moment[/.-]([0-9]+\\.[0-9]+\\.[0-9]+)(?:\\.min)?\\.js",
+      "lt": "2.29.4",
+      "sev": "medium",
+      "cwe": "CWE-400",
+      "note": "Moment.js {v} is below 2.29.4 and is affected by a path-traversal (CVE-2022-24785) and ReDoS (CVE-2022-31129). Upgrade to 2.29.4+ or migrate to a maintained date library."
+    },
+    {
+      "id": "bootstrap-pre4",
+      "name": "Bootstrap 3.x (end of life, known XSS)",
+      "part": "body",
+      "re": "bootstrap[/.-]([3]\\.[0-9]+\\.[0-9]+)(?:\\.min)?\\.(?:js|css)",
+      "lt": "4.0.0",
+      "sev": "medium",
+      "cwe": "CWE-79",
+      "note": "Bootstrap {v} is on the end-of-life 3.x line with disclosed XSS in data-target/data-* attributes (CVE-2018-14041, CVE-2019-8331) and no security patches. Upgrade to a supported 5.x."
+    },
+    {
+      "id": "server-old-apache",
+      "name": "Old Apache httpd banner",
+      "part": "server",
+      "re": "apache/([0-9]+\\.[0-9]+\\.[0-9]+)",
+      "lt": "2.4.54",
+      "sev": "low",
+      "cwe": "CWE-200",
+      "note": "Server reports Apache httpd {v}; versions below 2.4.54 carry disclosed CVEs (incl. CVE-2021-44790, CVE-2022-31813). Hide the banner (ServerTokens Prod) and update."
+    },
+    {
+      "id": "wordpress-generator",
+      "name": "WordPress version disclosed and outdated",
+      "part": "body",
+      "re": "<meta[^>]+name=[\"']generator[\"'][^>]+content=[\"']WordPress ([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)",
+      "lt": "6.4.0",
+      "sev": "medium",
+      "cwe": "CWE-200",
+      "note": "The generator meta tag discloses WordPress {v}, which is below the current branch and carries disclosed core/plugin CVEs. Remove the generator tag and keep core up to date."
     }
   ],
   "takeover": [

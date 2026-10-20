@@ -1,6 +1,7 @@
 {
   "name": "@jikida/mcp",
-  "version": "0.2.1",
+  "mcpName": "io.jikida/mcp",
+  "version": "0.4.0",
   "description": "Jikida MCP server for Claude Code, Cursor, Windsurf, and VS Code. Gives your AI assistant real security tools — scan any domain, check security headers, list uptime monitors, explain WAF verdicts. Deterministic, auditable, and safe to run inline.",
   "type": "module",
   "bin": {
@@ -10,7 +11,9 @@
   "main": "./src/index.js",
   "files": [
     "src",
-    "README.md"
+    "README.md",
+    "mcp.json",
+    ".cursor-plugin"
   ],
   "keywords": [
     "mcp",
